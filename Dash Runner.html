@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dash Runner (Square Obstacles)</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for the game elements */
+        :root {
+            --player-color: #2563eb; /* Blue-600 */
+            --ground-color: #4b5563; /* Gray-600 */
+            --obstacle-color: #ef4444; /* Red-500 */
+            --background-color: #f3f4f6; /* Default Background */
+            --canvas-width: 90vw;
+            --canvas-max-width: 800px;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1f2937; /* Dark background for container */
+        }
+
+        .game-container {
+            position: relative;
+            width: var(--canvas-width);
+            max-width: var(--canvas-max-width);
+            aspect-ratio: 16 / 9; /* Standard widescreen aspect ratio for the game view */
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.5);
+            border: 4px solid #f97316; /* Orange border */
+            border-radius: 1rem;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        canvas {
+            display: block;
+            background-color: var(--background-color);
+            flex-grow: 1;
+        }
+
+        .ui-panel {
+            background-color: #374151; /* Darker gray for UI */
+        }
+        
+        /* Level Menu Styling */
+        #level-menu {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.9);
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 1rem;
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.3s ease;
+        }
+
+        #level-menu.active {
+            opacity: 1;
+            visibility: visible;
+        }
+
+        .level-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+            gap: 1rem;
+            max-width: 600px;
+            width: 100%;
+        }
+
+        .level-button {
+            padding: 1rem;
+            background-color: #1f2937; /* Darker secondary */
+            color: white;
+            font-weight: bold;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.2);
+            transition: background-color 0.15s, transform 0.15s;
+            text-align: center;
+            font-size: 1.25rem;
+            border: 2px solid #f97316;
+        }
+
+        .level-button:hover {
+            background-color: #374151;
+            transform: translateY(-2px);
+        }
+
+        /* Standard Action Button Styling */
+        .btn-action {
+            padding: 0.75rem 1.5rem;
+            background-color: #10b981; /* Emerald-500 */
+            color: white;
+            font-weight: bold;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            transition: all 0.1s ease;
+            cursor: pointer;
+        }
+        .btn-action:hover {
+            background-color: #059669; /* Emerald-600 */
+            transform: translateY(-1px);
+        }
+        .btn-action:active {
+            background-color: #047857; /* Emerald-700 */
+            transform: translateY(1px);
+        }
+        
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen p-4">
+
+    <div id="game-container" class="game-container">
+        
+        <!-- Level Selection Overlay -->
+        <div id="level-menu" class="">
+            <!-- UPDATED: Added game title and author -->
+            <h2 class="text-4xl font-extrabold text-white mb-2">Dash Runner</h2>
+            <p class="text-lg text-gray-300 mb-6">by Zack H</p>
+            <h3 class="text-2xl font-semibold text-white mb-6">Select a Level (1-10)</h3>
+            <div id="level-grid" class="level-grid">
+                <!-- Level buttons will be injected here by JS -->
+            </div>
+            <p id="menu-message" class="text-yellow-400 mt-6 text-lg font-semibold"></p>
+        </div>
+
+        <!-- Game Canvas -->
+        <canvas id="gameCanvas"></canvas>
+
+        <!-- UI Panel / Controls -->
+        <div id="ui-panel" class="ui-panel p-3 flex justify-between items-center text-white">
+            <span id="progress-bar" class="w-1/2 h-4 bg-gray-600 rounded-full overflow-hidden mr-4">
+                <span id="progress-fill" class="block h-full bg-yellow-400 transition-all duration-300 ease-linear" style="width: 0%;"></span>
+            </span>
+            <div class="flex items-center space-x-4">
+                <span id="level-display" class="text-lg font-mono">LEVEL 1 / 10</span>
+                <button id="selectLevelButton" class="btn-action bg-orange-500 hover:bg-orange-600 text-sm">Select Level</button>
+                <button id="jumpButton" class="btn-action text-sm md:hidden">JUMP</button>
+            </div>
+        </div>
+
+    </div>
+
+<script type="module">
+    // --- Game Setup ---
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const container = document.getElementById('game-container');
+    const levelDisplay = document.getElementById('level-display');
+    const progressFill = document.getElementById('progress-fill');
+    const jumpButton = document.getElementById('jumpButton');
+    const selectLevelButton = document.getElementById('selectLevelButton');
+    const levelMenu = document.getElementById('level-menu');
+    const levelGrid = document.getElementById('level-grid');
+    const menuMessage = document.getElementById('menu-message');
+
+    // --- Game Constants ---
+    // Game Speed: Slower speed for easier reaction time
+    const GAME_SPEED = 4;
+    const GRAVITY = 0.5;
+    const JUMP_VELOCITY = -13; 
+    const PLAYER_SIZE = 40;
+    const GROUND_HEIGHT = 40; // Height of the visual ground line
+    
+    // Background colors for level variation (Hex codes)
+    const BACKGROUND_COLORS = [
+        '#f3f4f6', // L1: Gray-100 (Default)
+        '#dbeafe', // L2: Blue-100
+        '#fef9c3', // L3: Yellow-100
+        '#e0f2f1', // L4: Teal-100
+        '#ffe4e6', // L5: Pink-100
+        '#f3e8ff', // L6: Purple-100
+        '#d1fae5', // L7: Green-100
+        '#ffedd5', // L8: Orange-100
+        '#fce7f3', // L9: Rose-100
+        '#ccfbf1', // L10: Cyan-100
+    ];
+
+    /* * Level Data:
+     * Level 9 has been simplified: Reduced from 5 to 3 obstacles, and gaps 
+     * are widened (all approximately 250px-290px minimum between obstacles).
+    */
+    const LEVEL_DATA = [
+        // Level 1 (5 Obstacles: Consistent 200px gaps for rhythm practice)
+        [{x: 300, type: 2, height: 40}, {x: 540, type: 2, height: 40}, {x: 780, type: 2, height: 40}, {x: 1020, type: 2, height: 40}, {x: 1260, type: 2, height: 40}], 
+        
+        // Level 2 (4 Obstacles: Easy, 200px gaps)
+        [{x: 300, type: 2, height: 40}, {x: 540, type: 2, height: 40}, {x: 780, type: 2, height: 40}, {x: 1020, type: 2, height: 40}],
+        
+        // Level 3 (3 Obstacles: Moderate, 250px gap, introducing height 80px)
+        [{x: 300, type: 2, height: 40}, {x: 590, type: 2, height: 80}, {x: 880, type: 2, height: 40}],
+        
+        // Level 4 (4 Obstacles: Moderate, Mixed 150px/250px, single height 120px)
+        [{x: 300, type: 2, height: 40}, {x: 590, type: 2, height: 40}, {x: 840, type: 2, height: 120}, {x: 1130, type: 2, height: 40}],
+        
+        // Level 5 (4 Obstacles: Harder, Constant 250px max gaps, alternating heights)
+        [{x: 300, type: 2, height: 40}, {x: 590, type: 2, height: 80}, {x: 880, type: 2, height: 40}, {x: 1170, type: 2, height: 120}],
+        
+        // Level 6 (5 Obstacles: Advanced rhythm test, alternating short 150px and max 250px gaps)
+        [{x: 300, type: 2, height: 40}, {x: 490, type: 2, height: 40}, {x: 780, type: 2, height: 40}, {x: 970, type: 2, height: 40}, {x: 1260, type: 2, height: 40}],
+        
+        // Level 7 (4 Obstacles: Easier, consistent rhythm with height variation. Min gap 200px, max 250px)
+        [{x: 300, type: 2, height: 40}, {x: 540, type: 2, height: 80}, {x: 830, type: 2, height: 40}, {x: 1070, type: 2, height: 120}],
+        
+        // Level 8 (4 Obstacles: Expert, Precision 250px jumps with height variation)
+        [{x: 300, type: 2, height: 40}, {x: 590, type: 2, height: 80}, {x: 880, type: 2, height: 40}, {x: 1170, type: 2, height: 120}],
+        
+        // Level 9 (3 Obstacles: Simplified, moderate challenge, reduced obstacles and wider gaps)
+        [{x: 300, type: 2, height: 40}, {x: 590, type: 2, height: 80}, {x: 880, type: 2, height: 40}],
+        
+        // Level 10 (5 Obstacles: Final Test, Dense 200px gaps with all heights)
+        [{x: 300, type: 2, height: 40}, {x: 540, type: 2, height: 80}, {x: 780, type: 2, height: 40}, {x: 1020, type: 2, height: 120}, {x: 1260, type: 2, height: 80}],
+    ];
+    // Shorter level length
+    const LEVEL_LENGTH = 2000; 
+
+    // --- Game State ---
+    let gameState = {
+        level: 0,
+        xOffset: 0, // Current horizontal scroll position
+        isJumping: false,
+        isDead: false,
+        isPaused: true, // Start paused to show menu
+        isComplete: false,
+        isMenuOpen: true, // Start with menu open
+        currentBgColor: BACKGROUND_COLORS[0],
+        player: {
+            y: 0,
+            velocityY: 0,
+            rotation: 0,
+            deathEffect: { scale: 1, alpha: 1 } // For death animation
+        },
+        obstacles: []
+    };
+    let gameLoopRef;
+
+    // --- Helper Functions ---
+
+    // Function to resize the canvas to fit the container
+    function resizeCanvas() {
+        // Match the canvas size to the container size
+        canvas.width = container.clientWidth;
+        canvas.height = container.clientHeight - document.getElementById('ui-panel').offsetHeight;
+
+        // Recalculate player initial position based on new canvas height
+        gameState.player.y = canvas.height - GROUND_HEIGHT - PLAYER_SIZE;
+        if (gameState.isDead || gameState.isComplete || gameState.isMenuOpen) {
+            drawScreen();
+            if (gameState.isDead) drawMessage('CRASH! Press SPACE or Jump to Restart.', '#ef4444');
+            else if (gameState.isComplete) drawMessage('ALL LEVELS COMPLETE! Well Done!', '#10b981');
+        }
+    }
+
+    // Convert level data offsets into actual obstacle objects
+    function loadLevel(levelIndex) {
+        if (levelIndex >= LEVEL_DATA.length) {
+            gameState.isComplete = true;
+            openMenu('ALL LEVELS COMPLETE! Well Done! Choose a level to play again.', '#10b981');
+            return;
+        }
+        
+        // Hide menu
+        gameState.isMenuOpen = false;
+        levelMenu.classList.remove('active');
+
+        gameState.level = levelIndex;
+        gameState.xOffset = 0;
+        gameState.currentBgColor = BACKGROUND_COLORS[levelIndex % BACKGROUND_COLORS.length]; // Cycle background colors
+        
+        gameState.player.y = canvas.height - GROUND_HEIGHT - PLAYER_SIZE;
+        gameState.player.velocityY = 0;
+        gameState.player.rotation = 0;
+        gameState.player.deathEffect = { scale: 1, alpha: 1 };
+        gameState.isJumping = false;
+        gameState.isDead = false;
+        gameState.isPaused = false;
+        gameState.isComplete = false;
+
+        // Map obstacle data to screen coordinates
+        gameState.obstacles = LEVEL_DATA[levelIndex].map(data => ({
+            x: data.x,
+            // All obstacles are now blocks, so their y position is calculated based on height
+            y: canvas.height - GROUND_HEIGHT - (data.height || PLAYER_SIZE), 
+            width: data.width || 40, // Use specified width if present, otherwise default to 40
+            height: (data.height || PLAYER_SIZE),
+            type: 2 // Forced to type 2 (Block)
+        }));
+
+        updateUI();
+    }
+    
+    function openMenu(message, color = '#f97316') {
+        gameState.isPaused = true;
+        gameState.isMenuOpen = true;
+        levelMenu.classList.add('active');
+        menuMessage.textContent = message;
+        menuMessage.style.color = color;
+        // Ensure screen is drawn underneath the menu
+        drawScreen(); 
+    }
+
+    function updateUI() {
+        // Update level display
+        levelDisplay.textContent = `LEVEL ${gameState.level + 1} / ${LEVEL_DATA.length}`;
+
+        // Update progress bar
+        const progress = Math.min(gameState.xOffset / LEVEL_LENGTH, 1) * 100;
+        progressFill.style.width = `${progress}%`;
+    }
+
+
+    // --- Drawing Functions ---
+
+    function drawGround() {
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ground-color');
+        ctx.fillRect(0, canvas.height - GROUND_HEIGHT, canvas.width, GROUND_HEIGHT);
+
+        // Draw the moving grid lines
+        ctx.strokeStyle = '#5c6470'; // Slightly lighter line color
+        ctx.lineWidth = 2;
+        const lineSpacing = 50;
+        let startX = -(gameState.xOffset % lineSpacing);
+        for (let x = startX; x < canvas.width; x += lineSpacing) {
+            ctx.beginPath();
+            ctx.moveTo(x, canvas.height - GROUND_HEIGHT);
+            ctx.lineTo(x, canvas.height);
+            ctx.stroke();
+        }
+    }
+
+    function drawPlayer() {
+        const p = gameState.player;
+        const center = PLAYER_SIZE / 2;
+        
+        // Apply death effect scale and alpha
+        const currentSize = PLAYER_SIZE * p.deathEffect.scale;
+        const currentCenter = currentSize / 2;
+
+        ctx.save();
+        ctx.globalAlpha = p.deathEffect.alpha;
+        
+        // Translate to the original player position center
+        ctx.translate(100 + center, p.y + center); 
+        ctx.rotate(p.rotation); // Apply rotation
+        
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--player-color');
+        
+        // Draw square centered at (0,0) with current size
+        ctx.fillRect(-currentCenter, -currentCenter, currentSize, currentSize); 
+        
+        ctx.restore();
+
+        // Update rotation based on vertical speed
+        if (!gameState.isDead) {
+            if (gameState.isJumping) {
+                p.rotation += 0.2; // Fast rotation while in air
+            } else {
+                p.rotation = 0; // Snap to 0 rotation when on the ground
+            }
+        }
+    }
+
+    function drawObstacle(obstacle) {
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--obstacle-color');
+        const xPos = obstacle.x - gameState.xOffset;
+
+        // Since all obstacles are now blocks (type 2), we use fillRect directly.
+        ctx.fillRect(xPos, obstacle.y, obstacle.width, obstacle.height);
+    }
+
+    function drawScreen() {
+        // Clear canvas using the level's background color
+        ctx.fillStyle = gameState.currentBgColor;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Draw ground first
+        drawGround();
+
+        // Draw obstacles
+        gameState.obstacles.forEach(drawObstacle);
+
+        // Draw player last (only if not completely faded out)
+        if (gameState.player.deathEffect.alpha > 0) {
+            drawPlayer();
+        }
+    }
+
+
+    function drawMessage(text, color = '#1f2937') {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.fillRect(0, canvas.height / 2 - 50, canvas.width, 100);
+
+        ctx.font = 'bold 36px Inter, sans-serif';
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 10);
+    }
+    
+    // --- Game Logic ---
+
+    function jump() {
+        if (!gameState.isJumping && !gameState.isDead && !gameState.isPaused && !gameState.isComplete) {
+            // Initiate the actual jump action by setting velocity and state
+            gameState.isJumping = true;
+            gameState.player.velocityY = JUMP_VELOCITY;
+        }
+    }
+
+    // Simplified AABB Collision Check 
+    function checkCollision(player, obstacle) {
+        const playerX = 100;
+        const playerY = player.y;
+        const playerWidth = PLAYER_SIZE;
+        const playerHeight = PLAYER_SIZE;
+
+        const obstacleX = obstacle.x - gameState.xOffset;
+        const obstacleY = obstacle.y;
+        const obstacleWidth = obstacle.width;
+        const obstacleHeight = obstacle.height;
+
+        // AABB Collision Check: Check for overlap on X and Y axes
+        if (playerX < obstacleX + obstacleWidth &&
+            playerX + playerWidth > obstacleX &&
+            playerY < obstacleY + obstacleHeight &&
+            playerY + playerHeight > obstacleY) {
+            
+            return true;
+        }
+        return false;
+    }
+
+    function updateGame() {
+        if (gameState.isMenuOpen || gameState.isPaused) {
+             // Game logic is paused when menu is open
+             return;
+        }
+
+        if (gameState.isComplete) {
+            drawScreen();
+            openMenu('ALL LEVELS COMPLETE! Well Done! Pick a level to dash again.', '#10b981');
+            return;
+        }
+
+        if (gameState.isDead) {
+            // Apply death animation effect
+            gameState.player.deathEffect.scale -= 0.05;
+            gameState.player.deathEffect.alpha -= 0.05;
+            
+            // Stop animation if faded out, then open menu
+            if (gameState.player.deathEffect.alpha <= 0) {
+                openMenu(`CRASH! You failed Level ${gameState.level + 1}. Try again or select a new level.`, '#ef4444');
+                gameState.player.deathEffect.alpha = 0; // Ensure it stays 0
+            }
+            
+            drawScreen();
+            // Only show message if the player hasn't fully faded
+            if (gameState.player.deathEffect.alpha > 0) {
+                 drawMessage('CRASH! Press SPACE or Jump to Restart.', '#ef4444');
+            }
+            return;
+        }
+        
+        // --- Game Running Logic ---
+        const p = gameState.player;
+        const groundY = canvas.height - GROUND_HEIGHT - PLAYER_SIZE;
+
+        // 1. Apply Gravity and Movement
+        p.velocityY += GRAVITY;
+        p.y += p.velocityY;
+
+        // 2. Check Ground Collision (End jump/Apply friction)
+        if (p.y >= groundY) {
+            p.y = groundY;
+            p.velocityY = 0;
+            gameState.isJumping = false;
+        }
+
+        // 3. Scroll the Level
+        gameState.xOffset += GAME_SPEED;
+
+        // 4. Check Level Completion
+        if (gameState.xOffset >= LEVEL_LENGTH) {
+            // Move to the next level
+            loadLevel(gameState.level + 1);
+            return; // Exit update cycle for a clean transition
+        }
+
+        // 5. Check Obstacle Collision
+        for (const obstacle of gameState.obstacles) {
+            if (checkCollision(p, obstacle)) {
+                gameState.isDead = true;
+                break;
+            }
+        }
+
+        // 6. Update UI (Progress)
+        updateUI();
+
+        // 7. Redraw
+        drawScreen();
+    }
+
+    function gameLoop() {
+        updateGame();
+        gameLoopRef = requestAnimationFrame(gameLoop);
+    }
+
+    function handleRestart() {
+        if (gameState.isDead) {
+            // Reset death effect and load current level
+            gameState.player.deathEffect = { scale: 1, alpha: 1 };
+            loadLevel(gameState.level); 
+        } 
+        // If not dead, input during menu/paused state is ignored, use level buttons instead
+    }
+
+    // --- Input Handling ---
+
+    function handleInput() {
+        // Only jump if the game is active
+        if (!gameState.isDead && !gameState.isComplete && !gameState.isMenuOpen) {
+            jump();
+        } else if (gameState.isDead) {
+            // If dead, treat input as restart
+            handleRestart();
+        }
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' || e.key === ' ') {
+            e.preventDefault();
+            handleInput();
+        }
+    });
+
+    // Handle click/touch for jump
+    jumpButton.addEventListener('click', (e) => {
+        e.preventDefault();
+        handleInput();
+    });
+
+    canvas.addEventListener('click', (e) => {
+        e.preventDefault();
+        handleInput();
+    });
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        handleInput();
+    });
+    
+    // Level Select Button
+    selectLevelButton.addEventListener('click', () => {
+        openMenu('Choose a level to start your run.', '#f97316');
+    });
+
+    // --- Menu Generation ---
+    function createLevelMenu() {
+        levelGrid.innerHTML = '';
+        LEVEL_DATA.forEach((_, index) => {
+            const levelNum = index + 1;
+            const button = document.createElement('button');
+            button.className = 'level-button';
+            button.textContent = `Level ${levelNum}`;
+            button.addEventListener('click', () => {
+                loadLevel(index);
+            });
+            levelGrid.appendChild(button);
+        });
+    }
+
+
+    // --- Initialization ---
+
+    window.addEventListener('resize', resizeCanvas);
+    window.onload = () => {
+        resizeCanvas();
+        createLevelMenu(); // Populate menu buttons
+        // UPDATED: Menu now includes "by Zack H"
+        openMenu('Welcome to Dash Runner! Select a level to begin.', '#10b981'); // Open initial menu
+        gameLoop(); // Start the main loop (it will be paused until a level is selected)
+    };
+
+</script>
+</body>
+</html>
